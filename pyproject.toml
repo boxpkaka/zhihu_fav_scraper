@@ -1,0 +1,22 @@
+[project]
+name = "zhihu-fav-scraper"
+version = "0.1.0"
+description = "Download Zhihu favorites and save as txt files."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "requests>=2.31.0",
+  "beautifulsoup4>=4.12.0",
+]
+
+[project.scripts]
+zhihu-fav = "zhihu_fav_scraper.cli:main"
+
+[tool.uv]
+managed = true
+
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple/"
+# Mark as default to disable PyPI and use Aliyun mirror.
+default = true

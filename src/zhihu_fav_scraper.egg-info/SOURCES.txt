@@ -1,0 +1,11 @@
+README.md
+pyproject.toml
+src/zhihu_fav_scraper/__init__.py
+src/zhihu_fav_scraper/__main__.py
+src/zhihu_fav_scraper/cli.py
+src/zhihu_fav_scraper.egg-info/PKG-INFO
+src/zhihu_fav_scraper.egg-info/SOURCES.txt
+src/zhihu_fav_scraper.egg-info/dependency_links.txt
+src/zhihu_fav_scraper.egg-info/entry_points.txt
+src/zhihu_fav_scraper.egg-info/requires.txt
+src/zhihu_fav_scraper.egg-info/top_level.txt

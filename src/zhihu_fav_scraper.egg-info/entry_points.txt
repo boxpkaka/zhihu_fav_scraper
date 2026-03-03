@@ -1,0 +1,2 @@
+[console_scripts]
+zhihu-fav = zhihu_fav_scraper.cli:main
