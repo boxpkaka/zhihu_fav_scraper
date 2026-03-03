@@ -39,6 +39,30 @@ def parse_args() -> argparse.Namespace:
     cookie_group = parser.add_mutually_exclusive_group()
     cookie_group.add_argument("--cookie", help="Raw Cookie header string")
     cookie_group.add_argument("--cookie-file", help="Path to cookie file")
+    cookie_group.add_argument(
+        "--auto-cookie",
+        action="store_true",
+        help=(
+            "Auto-load Zhihu cookies from local browser "
+            "(requires browser-cookie3)"
+        ),
+    )
+    parser.add_argument(
+        "--browser",
+        default="auto",
+        choices=[
+            "auto",
+            "chrome",
+            "chromium",
+            "brave",
+            "edge",
+            "firefox",
+            "opera",
+            "vivaldi",
+            "safari",
+        ],
+        help="Browser for --auto-cookie (default: auto)",
+    )
 
     parser.add_argument(
         "--items-api",
@@ -75,6 +99,16 @@ def parse_args() -> argparse.Namespace:
         default=4,
         help="Concurrent download workers (default: 4)",
     )
+    proxy_group = parser.add_mutually_exclusive_group()
+    proxy_group.add_argument(
+        "--proxy",
+        help="Proxy URL for both HTTP/HTTPS, e.g. http://127.0.0.1:7890",
+    )
+    proxy_group.add_argument(
+        "--no-proxy",
+        action="store_true",
+        help="Disable proxy from environment variables",
+    )
     parser.add_argument(
         "--max-items",
         type=int,
@@ -110,7 +144,72 @@ def parse_netscape_cookie(text: str) -> Dict[str, str]:
     return cookies
 
 
-def load_cookies(cookie: Optional[str], cookie_file: Optional[str]) -> Dict[str, str]:
+def parse_cookiejar(cookiejar) -> Dict[str, str]:
+    cookies: Dict[str, str] = {}
+    for cookie in cookiejar:
+        domain = (cookie.domain or "").lstrip(".")
+        if domain and not domain.endswith("zhihu.com"):
+            continue
+        cookies[cookie.name] = cookie.value
+    return cookies
+
+
+def load_browser_cookiejar(browser: str):
+    try:
+        import browser_cookie3
+    except ImportError as exc:
+        raise SystemExit(
+            "Auto cookie requires browser-cookie3. Install it with "
+            "`uv add browser-cookie3`."
+        ) from exc
+
+    loaders = {
+        "chrome": browser_cookie3.chrome,
+        "chromium": browser_cookie3.chromium,
+        "brave": browser_cookie3.brave,
+        "edge": browser_cookie3.edge,
+        "firefox": browser_cookie3.firefox,
+        "opera": browser_cookie3.opera,
+        "vivaldi": browser_cookie3.vivaldi,
+        "safari": browser_cookie3.safari,
+    }
+
+    def try_load(loader):
+        return loader(domain_name=".zhihu.com")
+
+    if browser != "auto":
+        try:
+            return try_load(loaders[browser])
+        except Exception as exc:
+            raise SystemExit(
+                f"Failed to auto-load cookies from {browser}: {exc}"
+            ) from exc
+
+    errors: List[str] = []
+    for name in ("chrome", "chromium", "brave", "edge", "firefox", "opera", "vivaldi", "safari"):
+        try:
+            cookiejar = try_load(loaders[name])
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+            continue
+        if parse_cookiejar(cookiejar):
+            return cookiejar
+
+    if errors:
+        detail = "; ".join(errors[:3])
+        raise SystemExit(
+            "Failed to auto-load Zhihu cookies from local browsers. "
+            f"Sample errors: {detail}"
+        )
+    raise SystemExit("Failed to auto-load Zhihu cookies from local browsers.")
+
+
+def load_cookies(
+    cookie: Optional[str],
+    cookie_file: Optional[str],
+    auto_cookie: bool,
+    browser: str,
+) -> Dict[str, str]:
     if cookie:
         return parse_cookie_header(cookie)
     if cookie_file:
@@ -118,6 +217,12 @@ def load_cookies(cookie: Optional[str], cookie_file: Optional[str]) -> Dict[str,
         if content.startswith("# Netscape"):
             return parse_netscape_cookie(content)
         return parse_cookie_header(content)
+    if auto_cookie:
+        cookiejar = load_browser_cookiejar(browser)
+        cookies = parse_cookiejar(cookiejar)
+        if cookies:
+            return cookies
+        raise SystemExit("No Zhihu cookies found in local browser.")
     return {}
 
 
@@ -370,8 +475,16 @@ def item_info(item: dict) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     return content_type, url, title
 
 
-def make_session(headers: Dict[str, str], cookies: Dict[str, str]) -> requests.Session:
+def make_session(
+    headers: Dict[str, str],
+    cookies: Dict[str, str],
+    trust_env: bool,
+    proxies: Dict[str, str],
+) -> requests.Session:
     session = requests.Session()
+    session.trust_env = trust_env
+    if proxies:
+        session.proxies.update(proxies)
     session.headers.update(headers)
     if cookies:
         session.cookies.update(cookies)
@@ -411,9 +524,28 @@ def main() -> None:
     args = parse_args()
 
     fav_id, fav_type = resolve_fav_id_and_type(args.fav_url, args.fav_id)
-    cookies = load_cookies(args.cookie, args.cookie_file)
+    cookies = load_cookies(
+        args.cookie,
+        args.cookie_file,
+        args.auto_cookie,
+        args.browser,
+    )
+
+    proxy_trust_env = True
+    proxy_config: Dict[str, str] = {}
+    if args.no_proxy:
+        proxy_trust_env = False
+    elif args.proxy:
+        proxy_trust_env = False
+        proxy_config = {
+            "http": args.proxy,
+            "https": args.proxy,
+        }
 
     session = requests.Session()
+    session.trust_env = proxy_trust_env
+    if proxy_config:
+        session.proxies.update(proxy_config)
     session.headers.update(DEFAULT_HEADERS)
     if args.fav_url:
         session.headers["Referer"] = args.fav_url
@@ -440,7 +572,12 @@ def main() -> None:
 
     def submit_download(url: str, title: str) -> None:
         def task() -> Path:
-            download_session = make_session(session.headers, session.cookies.get_dict())
+            download_session = make_session(
+                session.headers,
+                session.cookies.get_dict(),
+                proxy_trust_env,
+                proxy_config,
+            )
             return download_and_save(download_session, url, title, out_dir)
 
         futures.append(executor.submit(task))

@@ -7,6 +7,7 @@ requires-python = ">=3.10"
 dependencies = [
   "requests>=2.31.0",
   "beautifulsoup4>=4.12.0",
+  "browser-cookie3>=0.20.1",
 ]
 
 [project.scripts]
